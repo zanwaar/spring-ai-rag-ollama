@@ -1,14 +1,19 @@
-# Spring AI RAG Tutorial with Ollama and PGVector
+# Spring Boot Documentation RAG with Ollama and PGVector
 
-This project demonstrates the implementation of Retrieval Augmented Generation (RAG) using Spring AI, Ollama, and PGVector Database. The application serves as a personal assistant that can answer questions about Spring Boot by referencing the Spring Boot Reference Documentation PDF.
+Proyek ini sekarang diarahkan mengikuti baseline di `riset.md`: `Spring AI` sebagai abstraction layer, `Ollama` untuk chat dan embedding lokal, dan `PGVector` untuk retrieval. Fokusnya adalah assistant dokumentasi Spring Boot yang grounded ke dokumen, bukan jawaban generatif bebas.
+
+Provider chat bisa diganti lewat Spring profile:
+- `ollama`: chat + embedding lokal di Ollama
+- `deepseek`: chat di DeepSeek, embedding lokal di Ollama
 
 ## Features
 
-- Uses Spring AI for RAG implementation
-- Integrates with Ollama for LLM capabilities
-- Stores and retrieves vector embeddings using PGVector
-- Automatically processes and ingests Spring Boot documentation
-- Provides REST API for question-answering
+- `Spring AI + Ollama + PGVector`
+- Retrieval manual dengan `topK` dan `similarityThreshold` yang bisa dikonfigurasi
+- Prompt grounding dengan no-answer contract
+- Ingestion PDF dengan metadata chunk untuk sumber/citation
+- Endpoint debug untuk melihat chunk hasil retrieval
+- Default corpus: `spring-boot-reference.pdf`
 
 ## Architecture
 
@@ -22,47 +27,63 @@ This project demonstrates the implementation of Retrieval Augmented Generation (
 
 - Java 21
 - Docker and Docker Compose
-- Ollama installed locally
+- Ollama
 - Maven
 
 ## Setup Instructions
 
-1. **Install Ollama**
-   - Follow the installation instructions at [Ollama's official website](https://ollama.ai)
-   - Ensure Ollama is running on `http://localhost:11434`
-
-2. **Pull the Mistral Model**
+1. **Start PGVector**
    ```bash
-   ollama pull mistral
+   docker compose up -d
    ```
-   Note: If you skip this step, the application will automatically pull the model when it first starts, which might take a few minutes.
 
-3. **Start PGVector Database**
+2. **Pull Ollama models manually**
    ```bash
-   docker-compose up -d
+   ollama pull qwen2.5:7b-instruct
+   ollama pull nomic-embed-text
    ```
-   This will start a PostgreSQL database with PGVector extension on port 5432.
+   Auto-pull sengaja tidak dipakai saat startup aplikasi.
 
-4. **Build the Application**
+3. **Untuk mode DeepSeek, export API key**
+   ```bash
+   export DEEPSEEK_API_KEY=your-deepseek-key
+   ```
+
+4. **Build**
    ```bash
    ./mvnw clean install
    ```
 
 ## Running the Application
 
-1. **Start the Spring Boot Application**
+1. **Run dengan Ollama**
    ```bash
    ./mvnw spring-boot:run
    ```
 
-2. The application will automatically:
-   - Initialize the vector store schema
-   - Load and process the Spring Boot reference PDF
-   - Start the REST API server
+2. **Run dengan DeepSeek**
+   ```bash
+   ./mvnw spring-boot:run -Dspring-boot.run.profiles=deepseek
+   ```
+
+   Default embedding untuk profile ini:
+   - `OLLAMA_EMBEDDING_MODEL=nomic-embed-text`
+   - `OLLAMA_EMBEDDING_DIMENSIONS=768`
+
+   Kalau ingin ganti model embedding Ollama:
+   ```bash
+   export OLLAMA_EMBEDDING_MODEL=nomic-embed-text
+   export OLLAMA_EMBEDDING_DIMENSIONS=768
+   ```
+
+3. Saat startup aplikasi akan:
+   - Menginisialisasi schema PGVector
+   - Membaca `src/main/resources/pdf/spring-boot-reference.pdf`
+   - Memecah dokumen menjadi chunk dan menyimpannya ke vector store
 
 ## Usage
 
-Send questions about Spring Boot to the API endpoint:
+Tanya assistant:
 
 ```bash
 curl -X POST http://localhost:8080/api/chat \
@@ -70,44 +91,52 @@ curl -X POST http://localhost:8080/api/chat \
      -d "What is Spring Boot?"
 ```
 
+Lihat retrieval debug:
+
+```bash
+curl -X POST http://localhost:8080/api/chat/debug \
+     -H "Content-Type: text/plain" \
+     -d "What is Spring Boot?"
+```
+
 ## Technical Details
 
-- **Vector Database**: PGVector (PostgreSQL with vector extension)
-  - Database: vectordb
-  - Username: testuser
-  - Password: testpwd
-  - Port: 5432
-
-- **LLM Configuration**:
-  - Model: Mistral
-  - Base URL: http://localhost:11434
-  - Initialization timeout: 5 minutes
-  - Auto-pulls model if not available locally
-  - Pull strategy: when_missing
-
-- **Document Processing**:
-  - Uses Apache Tika for PDF reading
-  - Implements text splitting for optimal chunk size
-  - Automatically ingests documentation on startup
+- Chat model default: `qwen2.5:7b-instruct`
+- Embedding model default: `nomic-embed-text`
+- Profile default: `ollama`
+- Profile alternatif: `deepseek`
+- Embedding profile `deepseek` default: `nomic-embed-text`
+- Vector index default: `hnsw`
+- Distance metric default: `cosine-distance`
+- Embedding dimension default: `768`
+- Retrieval default: `topK=5`, `similarityThreshold=0.0`
 
 ## Project Structure
 
-- `ChatController`: Handles REST API requests
-- `DocumentIngestionService`: Processes and stores documentation
-- `application.properties`: Contains configuration for Ollama and PGVector
-- `compose.yml`: Docker composition for PGVector database
+- `ChatController`: endpoint chat dan debug retrieval
+- `RagService`: retrieval + prompt grounding + answer generation
+- `DocumentIngestionService`: ingest PDF dan enrich metadata chunk
+- `application.properties`: konfigurasi Ollama, PGVector, ingestion, dan RAG
+- `riset.md`: baseline keputusan teknis proyek
 
 ## Troubleshooting
 
-1. Ensure Ollama is running and accessible at http://localhost:11434
-2. Verify that the PostgreSQL container is running: `docker ps`
-3. Check application logs for any initialization errors
-4. Ensure the Mistral model is properly pulled in Ollama
+1. Pastikan Ollama aktif di `http://localhost:11434`
+2. Pastikan model `qwen2.5:7b-instruct` dan `nomic-embed-text` sudah dipull
+3. Untuk profile `deepseek`, pastikan `DEEPSEEK_API_KEY` tersedia di shell
+4. Untuk profile `deepseek`, jika mengganti `OLLAMA_EMBEDDING_MODEL` atau `OLLAMA_EMBEDDING_DIMENSIONS`, reset data PGVector lalu ingest ulang
+5. Jika ingest ulang dokumen berkali-kali, database lama sebaiknya dibersihkan agar chunk tidak dobel
+
+Reset cepat tanpa hapus volume Docker:
+```bash
+APP_VECTORSTORE_RESET=true ./mvnw spring-boot:run -Dspring-boot.run.profiles=deepseek
+```
+Jalankan sekali saja, lalu start normal lagi tanpa `APP_VECTORSTORE_RESET`.
 
 ## Dependencies
 
 - Spring Boot 3.4.3
-- Spring AI (version 1.0.0-M6)
+- Spring AI 1.0.0-M6
+- Ollama Spring Boot Starter
 - PGVector
 - Apache Tika
-- Spring Boot Docker Compose Support

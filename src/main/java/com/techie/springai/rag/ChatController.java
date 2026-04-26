@@ -1,33 +1,39 @@
 package com.techie.springai.rag;
 
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.client.advisor.QuestionAnswerAdvisor;
-import org.springframework.ai.ollama.OllamaChatModel;
-import org.springframework.ai.vectorstore.VectorStore;
+import com.techie.springai.rag.model.RagResponse;
+import com.techie.springai.rag.service.RagService;
+import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/chat")
 public class ChatController {
 
-    private final OllamaChatModel ollamaChatModel;
-    private final VectorStore vectorStore;
+    private final RagService ragService;
 
-    public ChatController(OllamaChatModel ollamaChatModel, VectorStore vectorStore) {
-        this.ollamaChatModel = ollamaChatModel;
-        this.vectorStore = vectorStore;
+    public ChatController(RagService ragService) {
+        this.ragService = ragService;
     }
 
-    @PostMapping
+    @PostMapping(consumes = MediaType.TEXT_PLAIN_VALUE, produces = MediaType.TEXT_PLAIN_VALUE)
     public String chat(@RequestBody String message) {
-        return ChatClient.builder(ollamaChatModel)
-                .build().prompt()
-                .advisors(new QuestionAnswerAdvisor(vectorStore))
-                .user(message)
-                .call()
-                .content();
+        return ragService.answer(normalize(message)).answer();
+    }
+
+    @PostMapping(path = "/debug", consumes = MediaType.TEXT_PLAIN_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public RagResponse debug(@RequestBody String message) {
+        return ragService.answer(normalize(message));
+    }
+
+    private String normalize(String message) {
+        if (message == null || message.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Request body must not be blank");
+        }
+        return message.strip();
     }
 }
